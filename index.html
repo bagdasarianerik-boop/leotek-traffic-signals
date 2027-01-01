@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>McCain Leotek Traffic Signal Controls</title>
+  <style>
+    body { margin: 0; overflow: hidden; font-family: system-ui, sans-serif; background: #111; color: #eee; }
+    #info { position: absolute; top: 10px; left: 10px; background: rgba(0,0,0,0.6); padding: 10px 14px; border-radius: 8px; max-width: 320px; }
+    #info h1 { margin: 0 0 6px; font-size: 16px; }
+    #info p { margin: 0 0 8px; font-size: 13px; opacity: 0.85; }
+    #controls { position: absolute; bottom: 20px; left: 50%; transform: translateX(-50%); display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; }
+    button { padding: 10px 18px; font-size: 15px; border: none; border-radius: 6px; cursor: pointer; font-weight: 600; min-width: 90px; }
+    button.red { background: #c00; color: white; }
+    button.yellow { background: #e6b800; color: black; }
+    button.green { background: #0a0; color: white; }
+    button.off { background: #444; color: white; }
+    button.cycle { background: #06c; color: white; }
+    button:hover { filter: brightness(1.15); }
+    button.active { outline: 3px solid white; }
+    canvas { display: block; }
+  </style>
+</head>
+<body>
+  <div id="info">
+    <h1>McCain 8" Leotek Traffic Signals</h1>
+    <p>Manual phase controls. Orbit: drag, zoom: scroll, pan: right-drag.</p>
+    <p id="status">Loading model…</p>
+  </div>
+  <div id="controls">
+    <button class="red" data-phase="red">Red</button>
+    <button class="yellow" data-phase="yellow">Yellow</button>
+    <button class="green" data-phase="green">Green</button>
+    <button class="off" data-phase="off">All Off</button>
+    <button class="cycle" id="cycleBtn">Auto Cycle</button>
+  </div>
+
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+    }
+  }
+  </script>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x222222);
+    scene.fog = new THREE.Fog(0x222222, 20, 80);
+
+    const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.1, 200);
+    camera.position.set(8, 6, 12);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.2;
+    document.body.appendChild(renderer.domElement);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.target.set(0, 2, 0);
+
+    // Lights
+    scene.add(new THREE.AmbientLight(0xffffff, 0.4));
+    const dir = new THREE.DirectionalLight(0xffffff, 1.2);
+    dir.position.set(10, 15, 8);
+    scene.add(dir);
+    const fill = new THREE.DirectionalLight(0x88aaff, 0.4);
+    fill.position.set(-8, 5, -5);
+    scene.add(fill);
+
+    // Ground
+    const ground = new THREE.Mesh(
+      new THREE.PlaneGeometry(40, 40),
+      new THREE.MeshStandardMaterial({ color: 0x333333, roughness: 0.9 })
+    );
+    ground.rotation.x = -Math.PI / 2;
+    ground.position.y = -0.1;
+    scene.add(ground);
+
+    const statusEl = document.getElementById('status');
+    let model = null;
+    const lightMeshes = { redOn: [], redOff: [], yellowOn: [], yellowOff: [], greenOn: [], greenOff: [] };
+
+    const loader = new GLTFLoader();
+    loader.load(
+      'traffic-signals.glb',
+      (gltf) => {
+        model = gltf.scene;
+        // Center and scale
+        const box = new THREE.Box3().setFromObject(model);
+        const size = box.getSize(new THREE.Vector3());
+        const center = box.getCenter(new THREE.Vector3());
+        model.position.sub(center);
+        const maxDim = Math.max(size.x, size.y, size.z);
+        const scale = 8 / maxDim;
+        model.scale.setScalar(scale);
+        model.position.y = (size.y * scale) / 2 * 0.8; // sit on ground-ish
+        scene.add(model);
+
+        // Collect light meshes by material name
+        model.traverse((obj) => {
+          if (!obj.isMesh || !obj.material) return;
+          const name = (obj.material.name || '').toLowerCase();
+          if (name.includes('redon') || name.includes('red on')) lightMeshes.redOn.push(obj);
+          else if (name.includes('red') && (name.includes('off') || name.includes('_off'))) lightMeshes.redOff.push(obj);
+          else if (name.includes('amberon') || name.includes('amber on') || name.includes('yellowon')) lightMeshes.yellowOn.push(obj);
+          else if (name.includes('amber') && (name.includes('off') || name.includes('_off'))) lightMeshes.yellowOff.push(obj);
+          else if (name.includes('greenon') || name.includes('green on')) lightMeshes.greenOn.push(obj);
+          else if (name.includes('green') && (name.includes('off') || name.includes('_off'))) lightMeshes.greenOff.push(obj);
+        });
+
+        console.log('Light meshes found:', {
+          redOn: lightMeshes.redOn.length,
+          redOff: lightMeshes.redOff.length,
+          yellowOn: lightMeshes.yellowOn.length,
+          yellowOff: lightMeshes.yellowOff.length,
+          greenOn: lightMeshes.greenOn.length,
+          greenOff: lightMeshes.greenOff.length
+        });
+
+        statusEl.textContent = 'Model loaded. Select a phase.';
+        setPhase('red'); // default
+      },
+      undefined,
+      (err) => {
+        console.error(err);
+        statusEl.textContent = 'Failed to load model.';
+      }
+    );
+
+    function setVisibility(list, visible) {
+      list.forEach(m => { m.visible = visible; });
+    }
+
+    function setEmissive(list, intensity) {
+      list.forEach(m => {
+        if (m.material.emissive) {
+          m.material.emissiveIntensity = intensity;
+          m.material.needsUpdate = true;
+        }
+      });
+    }
+
+    function setPhase(phase) {
+      // Hide all light meshes first
+      setVisibility(lightMeshes.redOn, false);
+      setVisibility(lightMeshes.redOff, false);
+      setVisibility(lightMeshes.yellowOn, false);
+      setVisibility(lightMeshes.yellowOff, false);
+      setVisibility(lightMeshes.greenOn, false);
+      setVisibility(lightMeshes.greenOff, false);
+
+      if (phase === 'red') {
+        setVisibility(lightMeshes.redOn, true);
+        setVisibility(lightMeshes.yellowOff, true);
+        setVisibility(lightMeshes.greenOff, true);
+        setEmissive(lightMeshes.redOn, 3);
+      } else if (phase === 'yellow') {
+        setVisibility(lightMeshes.yellowOn, true);
+        setVisibility(lightMeshes.redOff, true);
+        setVisibility(lightMeshes.greenOff, true);
+        setEmissive(lightMeshes.yellowOn, 3);
+      } else if (phase === 'green') {
+        setVisibility(lightMeshes.greenOn, true);
+        setVisibility(lightMeshes.redOff, true);
+        setVisibility(lightMeshes.yellowOff, true);
+        setEmissive(lightMeshes.greenOn, 3);
+      } else if (phase === 'off') {
+        setVisibility(lightMeshes.redOff, true);
+        setVisibility(lightMeshes.yellowOff, true);
+        setVisibility(lightMeshes.greenOff, true);
+      }
+
+      // Highlight active button
+      document.querySelectorAll('#controls button').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.phase === phase);
+      });
+      statusEl.textContent = phase === 'off' ? 'All lights off' : `${phase.charAt(0).toUpperCase() + phase.slice(1)} phase`;
+    }
+
+    // Button handlers
+    document.querySelectorAll('#controls button[data-phase]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        stopCycle();
+        setPhase(btn.dataset.phase);
+      });
+    });
+
+    // Auto cycle
+    let cycleInterval = null;
+    const cycleOrder = ['red', 'green', 'yellow'];
+    let cycleIndex = 0;
+    const cycleBtn = document.getElementById('cycleBtn');
+
+    function stopCycle() {
+      if (cycleInterval) {
+        clearInterval(cycleInterval);
+        cycleInterval = null;
+        cycleBtn.textContent = 'Auto Cycle';
+        cycleBtn.classList.remove('active');
+      }
+    }
+
+    cycleBtn.addEventListener('click', () => {
+      if (cycleInterval) {
+        stopCycle();
+        return;
+      }
+      cycleBtn.textContent = 'Stop Cycle';
+      cycleBtn.classList.add('active');
+      cycleIndex = 0;
+      setPhase(cycleOrder[0]);
+      cycleInterval = setInterval(() => {
+        cycleIndex = (cycleIndex + 1) % cycleOrder.length;
+        setPhase(cycleOrder[cycleIndex]);
+      }, 3000);
+    });
+
+    function animate() {
+      requestAnimationFrame(animate);
+      controls.update();
+      renderer.render(scene, camera);
+    }
+    animate();
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+  </script>
+</body>
+</html>
